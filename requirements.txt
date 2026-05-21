@@ -1,0 +1,16 @@
+# 语音转文字 (STT) 依赖清单
+# 安装: pip install -r requirements.txt
+
+# === 语音识别引擎 ===
+openai-whisper>=20231117
+
+# === 录音功能 ===
+sounddevice>=0.4.6
+soundfile>=0.12.1
+
+# === 核心依赖 ===
+numpy>=1.24.0
+
+# === 文件处理增强（音频/视频解码） ===
+librosa>=0.10.0
+pydub>=0.25.0
