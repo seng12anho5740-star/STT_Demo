@@ -29,6 +29,8 @@ class AudioLoader:
     # 支持的视频格式（提取音轨）
     VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".flv", ".wmv", ".webm"}
 
+    TARGET_SAMPLE_RATE = 16000
+
     def __init__(self, ffmpeg_path: str = "ffmpeg"):
         self.ffmpeg_path = ffmpeg_path
 
@@ -64,8 +66,19 @@ class AudioLoader:
             # 其他格式通过 ffmpeg 转码为 WAV
             return self._load_via_ffmpeg(file_path)
 
+    def _resample_to_16k(self, audio: np.ndarray, orig_sr: int) -> np.ndarray:
+        """将音频重采样到 16000Hz（使用 scipy.signal.resample）"""
+        if orig_sr == self.TARGET_SAMPLE_RATE:
+            return audio
+
+        from scipy import signal
+
+        num_samples = int(len(audio) * self.TARGET_SAMPLE_RATE / orig_sr)
+        resampled = signal.resample(audio, num_samples)
+        return resampled.astype(np.float32)
+
     def _load_wav(self, file_path: str) -> AudioSource:
-        """直接读取 WAV 文件"""
+        """直接读取 WAV 文件（强制重采样到 16000Hz）"""
         import soundfile as sf
 
         data, sr = sf.read(file_path)
@@ -73,6 +86,11 @@ class AudioLoader:
         if audio_1d.ndim > 1:
             # 多声道取平均值转为单声道
             audio_1d = np.mean(audio_1d, axis=1)
+
+        # 强制重采样到 16kHz
+        if sr != self.TARGET_SAMPLE_RATE:
+            audio_1d = self._resample_to_16k(audio_1d, sr)
+            sr = self.TARGET_SAMPLE_RATE
 
         duration = len(audio_1d) / sr
 

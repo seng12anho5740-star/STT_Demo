@@ -57,6 +57,21 @@ class WhisperTranscriber(Transcriber):
         "de": "德文",
     }
 
+    # 默认推理参数（与旧代码保持一致的高质量配置）
+    DEFAULT_TRANSCRIBE_OPTS = {
+        "fp16": False,
+        "verbose": False,
+        "without_timestamps": True,
+        "beam_size": 5,
+        "best_of": 5,
+        "patience": 2.0,
+        "temperature": (0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
+        "compression_ratio_threshold": 2.4,
+        "logprob_threshold": -1.0,
+        "no_speech_threshold": 0.6,
+        "condition_on_previous_text": True,
+    }
+
     def __init__(self, model_name: str = "base"):
         self.model_name = model_name
         self._model = None
@@ -69,16 +84,22 @@ class WhisperTranscriber(Transcriber):
         self._model = whisper.load_model(self.model_name)
 
     def transcribe(self, audio_data: np.ndarray, language: str = "auto") -> TranscriptionResult:
-        """调用 Whisper 进行语音识别"""
+        """调用 Whisper 进行语音识别（使用高质量推理参数）"""
         self._load_model()
 
-        opts = {
-            "fp16": False,
-            "verbose": False,
-            "without_timestamps": True,
-        }
+        # 从默认参数复制，避免修改类变量
+        opts = dict(self.DEFAULT_TRANSCRIBE_OPTS)
+
         if language != "auto":
             opts["language"] = language
+
+        # 输入校验：确保是 float32 一维数组
+        if audio_data.dtype != np.float32:
+            audio_data = audio_data.astype(np.float32)
+        if audio_data.ndim != 1:
+            audio_data = audio_data.squeeze()
+        if audio_data.ndim != 1:
+            raise ValueError(f"音频数据必须是1维数组，当前形状: {audio_data.shape}")
 
         result = self._model.transcribe(audio_data, **opts)
         text = result.get("text", "").strip()

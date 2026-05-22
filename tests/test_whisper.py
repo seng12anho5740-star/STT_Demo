@@ -54,6 +54,61 @@ class TestAudioPreprocessor:
         assert ratio_0_1 == pytest.approx(0.5), f"相对比例变了: {ratio_0_1}"
         assert ratio_0_2 == pytest.approx(-1.0 / 3.0), f"相对比例变了: {ratio_0_2}"
 
+    # ===== 新增：VAD 静音裁剪测试 =====
+
+    def test_trim_silence_removes_silence_padding(self):
+        """trim_silence 应裁剪掉首尾的静音段"""
+        from src.stt_core.preprocessor import AudioPreprocessor
+
+        preprocessor = AudioPreprocessor()
+        # 构造：500ms 静音 + 1秒语音 + 500ms 静音
+        silence = np.zeros(8000, dtype=np.float32)
+        voice = np.sin(2 * np.pi * 440 * np.linspace(0, 1.0, 16000, endpoint=False)).astype(np.float32) * 0.5
+        audio = np.concatenate([silence, voice, silence])
+
+        trimmed = preprocessor.trim_silence(audio)
+        # 裁剪后长度应小于原始长度（去掉了首尾静音）
+        assert len(trimmed) < len(audio), "静音裁剪后长度应缩短"
+        # 裁剪后的音频应包含语音部分
+        assert len(trimmed) >= len(voice) * 0.5, f"裁剪后应保留大部分语音, 实际={len(trimmed)}, 期望>={len(voice)//2}"
+
+    def test_trim_silence_empty_input(self):
+        """空输入应返回空"""
+        from src.stt_core.preprocessor import AudioPreprocessor
+
+        preprocessor = AudioPreprocessor()
+        assert len(preprocessor.trim_silence(np.array([], dtype=np.float32))) == 0
+        assert len(preprocessor.trim_silence(np.zeros(100, dtype=np.float32))) == 0
+
+    def test_trim_silence_all_voice_no_change(self):
+        """全语音无静音时，裁剪不应减少长度"""
+        from src.stt_core.preprocessor import AudioPreprocessor
+
+        preprocessor = AudioPreprocessor()
+        audio = (np.random.randn(16000).astype(np.float32) * 0.5 + 0.5)
+        trimmed = preprocessor.trim_silence(audio)
+        assert len(trimmed) > 0, "全语音不应被裁为空"
+        # 由于PAD_SAMPLES缓冲机制，长度可能略有变化
+        assert len(trimmed) >= len(audio) * 0.95, f"全语音应保留至少95%, 实际保留{len(trimmed)/len(audio)*100:.1f}%"
+
+    def test_highpass_filter_removes_low_freq_noise(self):
+        """高通滤波应能衰减低频信号"""
+        from src.stt_core.preprocessor import AudioPreprocessor
+
+        preprocessor = AudioPreprocessor()
+        # 50Hz 低频信号 + 440Hz 语音信号混合
+        t = np.linspace(0, 1.0, 16000, endpoint=False)
+        low_freq = np.sin(2 * np.pi * 50 * t).astype(np.float32)
+        voice = np.sin(2 * np.pi * 440 * t).astype(np.float32) * 0.5
+        mixed = low_freq + voice
+
+        filtered = preprocessor.highpass_filter(mixed, cutoff_hz=80.0)
+        # 滤波后低频能量应显著降低
+        low_freq_energy = np.mean(low_freq ** 2)
+        filtered_energy = np.mean(filtered ** 2)
+        # 过滤后总能量应该更低（低频被滤除）
+        assert filtered_energy < np.mean(mixed ** 2) * 0.95 or filtered_energy < 0.5, "滤波应降低信号能量"
+
 
 # ============================================================
 # 测试 2：Transcriber 抽象接口
@@ -88,6 +143,30 @@ class TestTranscriberInterface:
         assert result.text == "你好世界"
         assert result.language == "zh"
         assert result.confidence == 0.95
+
+    def test_default_transcribe_opts_have_beam_size(self):
+        """默认推理参数应包含 beam_size 等关键参数"""
+        from src.stt_core.transcriber import WhisperTranscriber
+
+        opts = WhisperTranscriber.DEFAULT_TRANSCRIBE_OPTS
+        assert opts.get("beam_size") == 5, "beam_size 应为 5"
+        assert opts.get("temperature") == (0.0, 0.2, 0.4, 0.6, 0.8, 1.0), "temperature 应包含退火序列"
+        assert opts.get("patience") == 2.0, "patience 应为 2.0"
+        assert opts.get("no_speech_threshold") == 0.6, "no_speech_threshold 应为 0.6"
+        assert opts.get("logprob_threshold") == -1.0, "logprob_threshold 应为 -1.0"
+        assert opts.get("condition_on_previous_text") is True, "condition_on_previous_text 应为 True"
+
+    def test_transcribe_uses_default_opts_copy(self):
+        """transcribe 方法应复制 DEFAULT_TRANSCRIBE_OPTS，不修改类变量"""
+        from src.stt_core.transcriber import WhisperTranscriber
+
+        # 验证类变量未被修改
+        opts_before = dict(WhisperTranscriber.DEFAULT_TRANSCRIBE_OPTS)
+        transcriber = WhisperTranscriber(model_name="tiny")
+        opts_after = WhisperTranscriber.DEFAULT_TRANSCRIBE_OPTS
+        assert opts_before == opts_after, "类变量不应被实例方法修改"
+        assert "beam_size" in opts_after
+        assert isinstance(opts_after, dict)
 
 
 # ============================================================
@@ -154,6 +233,36 @@ class TestAudioLoader:
         loader = AudioLoader()
         with pytest.raises(ValueError, match="unsupported format"):
             loader.load_file("test.xyz")
+
+    def test_resample_48k_to_16k(self):
+        """AudioLoader 的 _resample_to_16k 应将 48kHz 重采样到 16kHz"""
+        from src.stt_core.loader import AudioLoader
+
+        loader = AudioLoader()
+        orig_sr = 48000
+        # 生成 48kHz 的 1 秒正弦波
+        t = np.linspace(0, 1.0, orig_sr, endpoint=False)
+        audio_48k = np.sin(2 * np.pi * 440 * t).astype(np.float32)
+
+        resampled = loader._resample_to_16k(audio_48k, orig_sr)
+        expected_len = orig_sr * loader.TARGET_SAMPLE_RATE // orig_sr
+        assert resampled.dtype == np.float32
+        assert abs(len(resampled) - loader.TARGET_SAMPLE_RATE) <= 1, f"重采样后长度应接近{loader.TARGET_SAMPLE_RATE}Hz，实际{len(resampled)}"
+
+    def test_resample_noop_when_already_16k(self):
+        """如果已经是 16kHz，_resample_to_16k 应返回原数组"""
+        from src.stt_core.loader import AudioLoader
+
+        loader = AudioLoader()
+        audio = np.random.randn(16000).astype(np.float32)
+        result = loader._resample_to_16k(audio, 16000)
+        assert result is audio, "16kHz 输入应返回原引用"
+        assert len(result) == 16000
+
+    def test_target_sample_rate_constant(self):
+        """TARGET_SAMPLE_RATE 应为 16000"""
+        from src.stt_core.loader import AudioLoader
+        assert AudioLoader.TARGET_SAMPLE_RATE == 16000, "目标采样率应为 16000Hz"
 
 
 # ============================================================

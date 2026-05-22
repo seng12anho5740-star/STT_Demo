@@ -174,8 +174,11 @@ def run_interactive_mode(orchestrator: PipelineOrchestrator, language: str = "au
             size_kb = os.path.getsize(wav_path) / 1024
             info(f"原始音频已保存: {wav_path} ({size_kb:.1f} KB)")
 
-            # 通过管线识别
-            result = orchestrator.transcriber.transcribe(audio_1d, language)
+            # 通过完整管线识别（归一化→静音裁剪→转录→格式化）
+            result = orchestrator.process_audio_array(
+                audio_1d, language=language, source_name=f"recording_{timestamp}",
+                output_dir=TRANSCRIPTS_DIR
+            )
 
             # 保存 TXT 文稿
             txt_path = os.path.join(RECORDINGS_DIR, f"recording_{timestamp}.txt")

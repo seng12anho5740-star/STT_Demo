@@ -1,0 +1,28 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Audio recordings
+recordings/
+src/recordings/
+
+# Generated transcripts
+transcripts/
+src/transcripts/
+
+# Temp files
+*.wav
+*.mp3
+temp/
+
+# Environment
+.env
+venv/
+.venv/
+
+# OS files
+Thumbs.db
+.DS_Store
